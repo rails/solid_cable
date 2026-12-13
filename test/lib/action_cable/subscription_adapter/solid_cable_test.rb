@@ -322,6 +322,72 @@ class ActionCable::SubscriptionAdapter::SolidCableTest < ActionCable::TestCase
     end
   end
 
+  test "shutdown after a reconnect waits for the poll in progress" do
+    with_cable_config reconnect_attempts: [ 0 ] do
+      polls = 0
+      polling = Concurrent::Event.new
+      finish_poll = Concurrent::Event.new
+      poll_finished = false
+      original = SolidCable::Message.method(:broadcastable)
+
+      SolidCable::Message.stub(:broadcastable, lambda { |channels, last_id|
+        polls += 1
+        raise ActiveRecord::ConnectionFailed if polls == 1
+
+        if polls == 2
+          polling.set
+          finish_poll.wait(WAIT_WHEN_EXPECTING_EVENT * 5)
+          poll_finished = true
+        end
+
+        original.call(channels, last_id)
+      }) do
+        @rx_adapter.subscribe("reconnect-shutdown-channel", ->(*) { })
+        polling.wait(WAIT_WHEN_EXPECTING_EVENT)
+        assert_predicate polling, :set?
+
+        shutdown = Thread.new { @rx_adapter.shutdown }
+        assert_nil shutdown.join(WAIT_WHEN_NOT_EXPECTING_EVENT), "Shutdown interrupted the poll in progress"
+
+        finish_poll.set
+        assert shutdown.join(WAIT_WHEN_EXPECTING_EVENT), "Shutdown did not finish after the poll"
+        assert poll_finished
+      ensure
+        finish_poll.set
+      end
+    end
+  end
+
+  test "shutdown interrupts the wait between reconnect attempts" do
+    with_cable_config reconnect_attempts: [ 5 ] do
+      failed = Concurrent::Event.new
+
+      SolidCable::Message.stub(:broadcastable, ->(*) { failed.set; raise ActiveRecord::ConnectionFailed }) do
+        @rx_adapter.subscribe("reconnect-shutdown-channel", ->(*) { })
+        failed.wait(WAIT_WHEN_EXPECTING_EVENT)
+        assert_predicate failed, :set?
+
+        shutdown = Thread.new { @rx_adapter.shutdown }
+        assert shutdown.join(WAIT_WHEN_EXPECTING_EVENT), "Shutdown waited for the reconnect delay"
+      end
+    end
+  end
+
+  test "shutdown after the listener gives up reconnecting" do
+    with_cable_config reconnect_attempts: 0 do
+      failed = Concurrent::Event.new
+
+      SolidCable::Message.stub(:broadcastable, ->(*) { failed.set; raise ActiveRecord::ConnectionFailed }) do
+        @rx_adapter.subscribe("reconnect-shutdown-channel", ->(*) { })
+        failed.wait(WAIT_WHEN_EXPECTING_EVENT)
+        assert_predicate failed, :set?
+
+        shutdown = Thread.new { @rx_adapter.shutdown }
+        assert shutdown.join(WAIT_WHEN_EXPECTING_EVENT), "Shutdown did not finish"
+      end
+    end
+  end
+
   test "broadcasts from a forked process are written after the parent has broadcast" do
     @tx_adapter.broadcast("channel", "from parent")
     wait_for_messages("from parent")
