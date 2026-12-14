@@ -110,6 +110,11 @@ module ActionCable
               rescue *CONNECTION_ERRORS
                 retry if retry_connecting?
               end
+            rescue Stop
+            ensure
+              # Released when the thread exits rather than when listen does,
+              # so a reconnect keeps holding the critical section.
+              @critical.release
             end
           end
 
@@ -124,9 +129,6 @@ module ActionCable
 
               interruptible { sleep ::SolidCable.polling_interval }
             end
-          rescue Stop
-          ensure
-            @critical.release
           end
 
           def interruptible
@@ -211,7 +213,7 @@ module ActionCable
 
               sleep_t = reconnect_attempts[reconnect_attempt - 1]
 
-              sleep(sleep_t) if sleep_t > 0
+              interruptible { sleep(sleep_t) } if sleep_t > 0
 
               true
             end
