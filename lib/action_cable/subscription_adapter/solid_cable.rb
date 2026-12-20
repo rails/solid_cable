@@ -42,8 +42,8 @@ module ActionCable
         listener.remove_subscriber(channel, subscriber)
       end
 
-      def shutdown
-        @broadcaster&.shutdown(wait: false)
+      def shutdown(wait: false)
+        @broadcaster&.shutdown(wait:)
         @listener&.shutdown
       end
 

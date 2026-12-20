@@ -30,7 +30,9 @@ class ActionCable::SubscriptionAdapter::SolidCableTest < ActionCable::TestCase
   end
 
   teardown do
-    [@rx_adapter, @tx_adapter].uniq.compact.each(&:shutdown)
+    [@rx_adapter, @tx_adapter].uniq.compact.each do |adapter|
+      adapter.shutdown(wait: true)
+    end
   end
 
   test "subscribe_and_unsubscribe" do
