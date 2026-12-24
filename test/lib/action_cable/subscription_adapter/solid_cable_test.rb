@@ -161,6 +161,59 @@ class ActionCable::SubscriptionAdapter::SolidCableTest < ActionCable::TestCase
     assert_empty keep_queue
   end
 
+  test "does not poll while no channels are subscribed" do
+    original = SolidCable::Message.method(:broadcastable)
+    polls = Concurrent::AtomicFixnum.new(0)
+    listener_executor_runs = Concurrent::AtomicFixnum.new(0)
+    original_executor_run = Rails.application.executor.method(:run!)
+
+    SolidCable::Message.stub(:broadcastable, lambda { |channels, last_id|
+      polls.increment
+      original.call(channels, last_id)
+    }) do
+      Rails.application.executor.stub(:run!, lambda { |*args, **kwargs|
+        listener_executor_runs.increment if Thread.current.name == "solid_cable_listener"
+        original_executor_run.call(*args, **kwargs)
+      }) do
+        subscribe_as_queue("idle-channel") do |queue|
+          @tx_adapter.broadcast("idle-channel", "before idle")
+          assert_equal "before idle", next_message_in_queue(queue)
+        end
+
+        # Allow any in-flight poll that started before unsubscribe to finish.
+        sleep 0.05
+        polls.value = 0
+        listener_executor_runs.value = 0
+
+        @tx_adapter.broadcast("idle-channel", "while unsubscribed")
+        wait_for_messages("while unsubscribed")
+        sleep WAIT_WHEN_NOT_EXPECTING_EVENT
+
+        assert_equal 0, polls.value
+        assert_equal 0, listener_executor_runs.value
+
+        subscribe_as_queue("idle-channel") do |queue|
+          @tx_adapter.broadcast("idle-channel", "after resubscribe")
+          assert_equal "after resubscribe", next_message_in_queue(queue)
+        end
+      end
+    end
+  end
+
+  test "broadcastable refreshes selected columns when column_names changes" do
+    expected = SolidCable::Message.column_names.excluding("created_at", "updated_at")
+    assert_equal expected, SolidCable::Message.broadcastable([ 1 ], 0).select_values
+
+    SolidCable::Message.reset_column_information
+    assert_equal expected, SolidCable::Message.broadcastable([ 1 ], 0).select_values
+
+    SolidCable::Message.stub(:column_names, %w[ id channel payload created_at updated_at ]) do
+      assert_equal %w[ id channel payload ], SolidCable::Message.broadcastable([ 1 ], 0).select_values
+    end
+
+    assert_equal expected, SolidCable::Message.broadcastable([ 1 ], 0).select_values
+  end
+
   test "trims_after_unsubscribe" do
     with_cable_config message_retention: "2.seconds", trim_batch_size: 2 do
       subscribe_as_queue("channel") do |queue|

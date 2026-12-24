@@ -120,11 +120,13 @@ module ActionCable
 
           def listen
             loop do
-              begin
-                instance = interruptible { Rails.application.executor.run! }
-                with_polling_volume { ::SolidCable::Message.uncached { broadcast_messages } }
-              ensure
-                instance.complete! if instance
+              unless channels.empty?
+                begin
+                  instance = interruptible { Rails.application.executor.run! }
+                  with_polling_volume { ::SolidCable::Message.uncached { broadcast_messages } }
+                ensure
+                  instance.complete! if instance
+                end
               end
 
               interruptible { sleep ::SolidCable.polling_interval }
@@ -173,8 +175,11 @@ module ActionCable
             end
 
             def broadcast_messages
+              channel_hashes = channels.keys
+              return if channel_hashes.empty?
+
               ::SolidCable::Message.
-                broadcastable(channels.keys, last_id).each do |message|
+                broadcastable(channel_hashes, last_id).each do |message|
                   should_broadcast_message = false
                   channels.compute_if_present(message.channel_hash) do |channel_last_id|
                     break if channel_last_id >= message.id

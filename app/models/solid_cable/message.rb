@@ -8,8 +8,8 @@ module SolidCable
       where(created_at: ...::SolidCable.message_retention.ago)
     }
     scope :broadcastable, lambda { |channel_hashes, last_id|
-      select(column_names.excluding("created_at", "updated_at")).
-        where(channel_hash: channel_hashes).where(id: (last_id.to_i + 1)..).order(:id)
+      select(klass.broadcastable_columns).
+        where(channel_hash: channel_hashes, id: (last_id.to_i + 1)..).order(:id)
     }
 
     class << self
@@ -30,6 +30,18 @@ module SolidCable
       # don't support unsigned integers
       def channel_hash_for(channel)
         Digest::SHA256.digest(channel.to_s).unpack1("q>")
+      end
+
+      def broadcastable_columns
+        names = column_names
+        if @broadcastable_columns_source.equal?(names)
+          @broadcastable_columns
+        else
+          columns = names.excluding("created_at", "updated_at").freeze
+          @broadcastable_columns = columns
+          @broadcastable_columns_source = names
+          columns
+        end
       end
     end
   end
