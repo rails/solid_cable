@@ -21,6 +21,9 @@ module SolidCable
         listen_for_initial_messages
         background.shutdown
       end
+
+      pid = Process.pid
+      at_exit { shutdown if Process.pid == pid }
     end
 
     def broadcast(channel, payload)
