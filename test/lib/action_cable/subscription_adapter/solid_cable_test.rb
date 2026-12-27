@@ -415,6 +415,37 @@ class ActionCable::SubscriptionAdapter::SolidCableTest < ActionCable::TestCase
     Process.wait(pid) if pid
   end
 
+  test "broadcasts are written before the process exits" do
+    reader, writer = IO.pipe
+    pid = nil
+    with_cable_config writer_batch_delay: "0.2.seconds" do
+      pid = fork do
+        reader.close
+        SolidCable::Message.define_singleton_method(:broadcast_batch) do |batch|
+          writer.write(batch.map(&:payload).inspect)
+        end
+
+        @tx_adapter.broadcast("channel", "first")
+        @tx_adapter.broadcast("channel", "second")
+      end
+    end
+    writer.close
+
+    assert_equal [ "first", "second" ].inspect, reader.read
+  ensure
+    reader&.close
+    Process.wait(pid) if pid
+  end
+
+  test "a forked process exits without waiting for the writer of its parent" do
+    @tx_adapter.broadcast("channel", "from parent")
+    wait_for_messages("from parent")
+
+    _, status = Process.wait2(fork { })
+
+    assert_predicate status, :success?
+  end
+
   private
     def cable_config
       { adapter: "solid_cable", message_retention: "1.second",
